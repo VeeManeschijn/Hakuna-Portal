@@ -413,11 +413,25 @@ function mapCompanyToDb(c) {
 }
 
 /* ---------- Load everything after sign-in ---------- */
+// The database hands back at most 1000 rows per request, so lists are fetched
+// page by page until everything has arrived (otherwise the oldest documents and
+// the last items alphabetically silently go missing).
+async function fetchAllRows(build) {
+  const PAGE = 1000;
+  let all = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await build().order('id').range(from, from + PAGE - 1);
+    if (error) return { data: null, error };
+    all = all.concat(data || []);
+    if (!data || data.length < PAGE) break;
+  }
+  return { data: all, error: null };
+}
 async function loadAll() {
   const [custRes, itemRes, docRes, counterRes, companyRes] = await Promise.all([
-    supabaseClient.from('customers').select('*').order('name'),
-    supabaseClient.from('items').select('*').eq('archived', false).order('description'),
-    supabaseClient.from('documents').select('*').order('created_at', { ascending: false }),
+    fetchAllRows(() => supabaseClient.from('customers').select('*').order('name')),
+    fetchAllRows(() => supabaseClient.from('items').select('*').eq('archived', false).order('description')),
+    fetchAllRows(() => supabaseClient.from('documents').select('*').order('created_at', { ascending: false })),
     supabaseClient.from('counters').select('*').eq('id', 1).single(),
     supabaseClient.from('company_settings').select('*').eq('id', 1).single(),
   ]);
@@ -1564,6 +1578,7 @@ function openPrintPreview(doc) {
     ['Customer Depo', doc.customerDepo], ['PO Number', doc.poNumber], ['Jobcard', doc.jobcard], ['Tec', doc.tec], ['HKM', doc.hkm],
   ] : [
     ['Quote No.', doc.number], ['Date', fmtDate(doc.issueDate)],
+    ...(linkedInvoicesFor(doc).length ? [['Invoice No.', linkedInvoicesFor(doc).map(i => i.number).join(', ')]] : []),
     ['Truck Registration Number', doc.truckReg], ['Reg. 6m', doc.reg6m], ['Reg. 12m', doc.reg12m],
     ['Customer Depo', doc.customerDepo], ['PO Number', doc.poNumber], ['Jobcard', doc.jobcard], ['Tec', doc.tec], ['HKM', doc.hkm],
   ];
@@ -2140,7 +2155,7 @@ function openStockCorrectionModal(code) {
 async function openStockHistoryModal(code) {
   const item = STATE.items.find(x => x.code === code);
   if (!item) return;
-  const { data, error } = await supabaseClient.from('stock_movements').select('*').eq('item_code', code).order('created_at', { ascending: false });
+  const { data, error } = await fetchAllRows(() => supabaseClient.from('stock_movements').select('*').eq('item_code', code).order('created_at', { ascending: false }));
   const typeLabel = { initial_count: 'Initial count', correction: 'Correction', receipt: 'Stock receipt', invoice_deduct: 'Invoice', invoice_restore: 'Invoice deleted', invoice_edit: 'Invoice edited', quote_deduct: 'Quote', quote_restore: 'Quote declined/deleted (returned)', quote_edit: 'Quote edited', quote_used: 'Quote declined (parts used)', quote_convert: 'Quote converted to invoice', credit_return: 'Credit note (returned to stock)' };
   const rows = error
     ? `<tr><td colspan="7" style="color:var(--danger);">Could not load history — ${esc(error.message)}</td></tr>`
@@ -2263,7 +2278,7 @@ let receiptViewMode = 'list';
 async function renderStockReceipts(c) {
   if (receiptViewMode === 'new') { renderNewReceiptForm(c); return; }
   c.innerHTML = `<div class="card"><p style="padding:20px;text-align:center;color:var(--steel);">Loading stock receipts…</p></div>`;
-  const { data, error } = await supabaseClient.from('stock_receipts').select('*').order('created_at', { ascending: false });
+  const { data, error } = await fetchAllRows(() => supabaseClient.from('stock_receipts').select('*').order('created_at', { ascending: false }));
   if (CURRENT_TAB !== 'receipts') return; // user navigated away while loading
   if (error) {
     c.innerHTML = `<div class="card"><h2 style="color:var(--danger);">Couldn't load stock receipts</h2><p>${esc(error.message)}</p></div>`;
@@ -2414,7 +2429,7 @@ let assetStatusFilter = 'all';
 
 async function renderAssets(c) {
   c.innerHTML = `<div class="card"><p style="padding:20px;text-align:center;color:var(--steel);">Loading assets…</p></div>`;
-  const { data, error } = await supabaseClient.from('assets').select('*').order('asset_number');
+  const { data, error } = await fetchAllRows(() => supabaseClient.from('assets').select('*').order('asset_number'));
   if (CURRENT_TAB !== 'assets') return;
   if (error) {
     c.innerHTML = `<div class="card"><h2 style="color:var(--danger);">Couldn't load assets</h2><p>${esc(error.message)}</p></div>`;
